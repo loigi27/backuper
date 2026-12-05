@@ -39,7 +39,7 @@ internal sealed class Dashboard : Form
     private readonly NotifyIcon tray;
     private readonly System.Windows.Forms.Timer timer = new() { Interval = 5000 };
     private string? root, folder;
-    private bool busy, automaticPending, exiting, loadingStartup;
+    private bool busy, automaticPending, exiting, loadingStartup, waitingForDrive, askingToCopy;
 
     public Dashboard(bool automatic)
     {
@@ -84,7 +84,7 @@ internal sealed class Dashboard : Form
         menu.Items.Add("Abrir Matrix Backup", null, (_, _) => OpenDashboard());
         menu.Items.Add("Sair", null, (_, _) =>
         {
-            if (busy) { tray.ShowBalloonTip(2500, Text, "Aguarde a cópia terminar.", ToolTipIcon.Info); return; }
+            if (busy || askingToCopy) { tray.ShowBalloonTip(2500, Text, "Conclua a operação em andamento.", ToolTipIcon.Info); return; }
             exiting = true;
             Close();
         });
@@ -177,7 +177,7 @@ internal sealed class Dashboard : Form
 
     private async Task CheckAutomatic()
     {
-        if (!automaticPending || busy) return;
+        if (!automaticPending || busy || askingToCopy) return;
         long remaining = 600_000 - Environment.TickCount64;
         if (remaining > 0)
         {
@@ -188,8 +188,29 @@ internal sealed class Dashboard : Form
         {
             if (Backup.FindDrive() == null)
             {
+                waitingForDrive = true;
                 status.Text = "Aguardando o HD Python.";
                 return;
+            }
+            if (waitingForDrive)
+            {
+                askingToCopy = true;
+                try
+                {
+                    OpenDashboard();
+                    var answer = MessageBox.Show(this,
+                        "O HD Python foi conectado. Quer fazer o backup agora?",
+                        Text, MessageBoxButtons.YesNo, MessageBoxIcon.Question,
+                        MessageBoxDefaultButton.Button2);
+                    if (answer != DialogResult.Yes)
+                    {
+                        automaticPending = false;
+                        timer.Stop();
+                        status.Text = "Backup adiado. Use Copiar agora quando quiser.";
+                        return;
+                    }
+                }
+                finally { askingToCopy = false; }
             }
             await RunBackup();
         }
